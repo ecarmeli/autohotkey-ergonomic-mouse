@@ -1149,6 +1149,10 @@ def main(argv: list[str] | None = None) -> int:
             ]
         )
 
+        installer_path = output_dir / f"ErgonomicMouseSetup-v{version}.exe"
+        if not installer_path.is_file():
+            raise BuildError(f"Expected installer not found at {installer_path}")
+
         print_summary(output_dir, version, time.perf_counter() - total_start, console)
         return 0
 

@@ -251,9 +251,10 @@ func main() {
 						if err != nil {
 							logToFile(cfg.LogFile, "INFO: Unable to compare versions. current=%s latest=%s error=%v", version, release.TagName, err)
 						} else if updateAvailable {
+							expectedAssetName := installerAssetName(release.TagName)
 							var directDownloadURL string
 							for _, asset := range release.Assets {
-								if asset.Name == "ErgonomicMouseSetup.exe" {
+								if asset.Name == expectedAssetName {
 									directDownloadURL = asset.BrowserDownloadURL
 									break
 								}
@@ -289,4 +290,9 @@ func main() {
 
 	logToFile(cfg.LogFile, "Launcher execution completed.")
 
+}
+
+// installerAssetName returns the expected GitHub Release installer asset name for a release tag.
+func installerAssetName(tagName string) string {
+	return fmt.Sprintf("ErgonomicMouseSetup-v%s.exe", normalizeVersion(tagName))
 }
