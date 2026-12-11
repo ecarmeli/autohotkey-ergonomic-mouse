@@ -15,7 +15,7 @@ AppPublisher=Erez Carmeli
 DefaultDirName={code:GetInstallDir}
 DefaultGroupName=Ergonomic Mouse Keys
 OutputDir=.\bin
-OutputBaseFilename=ErgonomicMouseSetup
+OutputBaseFilename=ErgonomicMouseSetup-v{#AppVersion}
 UsePreviousPrivileges=no
 Compression=lzma2
 SolidCompression=yes
@@ -238,6 +238,18 @@ begin
     Result := 'ErgonomicMouseMapping-User';
 end;
 
+procedure InitializeWizard;
+var
+  VersionLabel: TNewStaticText;
+begin
+  VersionLabel := TNewStaticText.Create(WizardForm);
+  VersionLabel.Parent := WizardForm;
+  VersionLabel.Caption := 'v{#AppVersion}';
+  VersionLabel.Left := ScaleX(16);
+  VersionLabel.Top := WizardForm.CancelButton.Top + ScaleY(4);
+  VersionLabel.Font.Color := clGrayText;
+end;
+
 // Centralized Logging Handoff
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
@@ -254,9 +266,9 @@ var
   NewCaption: String;
 begin
   if IsAdminInstallMode() then
-    NewCaption := 'Setup - Ergonomic Mouse Keys (All Users)'
+    NewCaption := 'Setup - Ergonomic Mouse Keys v{#AppVersion} (All Users)'
   else
-    NewCaption := 'Setup - Ergonomic Mouse Keys (Current User)';
+    NewCaption := 'Setup - Ergonomic Mouse Keys v{#AppVersion} (Current User)';
 
   // Only redraw the window title if it hasn't been updated yet
   if WizardForm.Caption <> NewCaption then
