@@ -2,13 +2,13 @@
 
 A deployment-ready AutoHotkey v2 solution for ergonomic keyboard-to-mouse mapping featuring automated background update detection.
 
-This project packages everything into a unified Windows installer executable (`ErgonomicMouseSetup.exe`) that handles clean deployments, native privilege handoffs, and complete uninstallation through the Windows Apps settings.
+This project packages everything into a unified Windows installer executable (`ErgonomicMouseSetup-v<version>.exe`) that handles clean deployments, native privilege handoffs, and complete uninstallation through the Windows Apps settings.
 
 ---
 
 ## 📥 Quick Start
 
-1. Download the latest `ErgonomicMouseSetup.exe` from the repository [Releases](https://github.com/ecarmeli/autohotkey-ergonomic-mouse/releases).
+1. Download the latest `ErgonomicMouseSetup-v<version>.exe` from the repository [Releases](https://github.com/ecarmeli/autohotkey-ergonomic-mouse/releases).
 2. Double-click the installer to launch the setup wizard.
    * *Note on SmartScreen:* The installer is not signed with a commercial Authenticode certificate. If Windows SmartScreen appears, click **More info** followed by **Run anyway** to proceed. Download releases only from this repository.
 3. Follow the wizard instructions.
@@ -125,7 +125,7 @@ For vulnerability reporting, see [SECURITY.md](SECURITY.md).
 
 Ergonomic Mouse Keys does not silently download or replace runtime files during startup.
 
-`Launcher.exe` performs passive update detection only. It checks the latest published GitHub release, compares it with the installed version, and logs when a newer installer is available. Updates are delivered through the complete `ErgonomicMouseSetup.exe` installer so all components remain version-aligned.
+`Launcher.exe` performs passive update detection only. It checks the latest published GitHub release, compares it with the installed version, and logs when a newer installer is available. Updates are delivered through the complete `ErgonomicMouseSetup-v<version>.exe` installer so all components remain version-aligned.
 
 The installer supports clean uninstallation and lifecycle management through the standard Windows Apps settings.
 

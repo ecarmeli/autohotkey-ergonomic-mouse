@@ -114,3 +114,24 @@ func TestIsNewerVersionRejectsInvalidInput(t *testing.T) {
 		})
 	}
 }
+
+func TestInstallerAssetName(t *testing.T) {
+	tests := []struct {
+		name    string
+		tagName string
+		want    string
+	}{
+		{name: "v-prefixed tag", tagName: "v1.0.10", want: "ErgonomicMouseSetup-v1.0.10.exe"},
+		{name: "bare version", tagName: "1.0.10", want: "ErgonomicMouseSetup-v1.0.10.exe"},
+		{name: "uppercase V prefix with whitespace", tagName: "  V1.2.3  ", want: "ErgonomicMouseSetup-v1.2.3.exe"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := installerAssetName(tt.tagName)
+			if got != tt.want {
+				t.Errorf("installerAssetName(%q) = %q; want %q", tt.tagName, got, tt.want)
+			}
+		})
+	}
+}

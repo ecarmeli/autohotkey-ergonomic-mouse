@@ -30,7 +30,7 @@ jobs:
     # We must expose these variables to the downstream jobs
     outputs:
       is_release_tag: ${{ steps.meta.outputs.is_release_tag }}
-      true_version: ${{ steps.meta.outputs.true_version }}
+      app_version: ${{ steps.meta.outputs.app_version }}
 
     steps:
     - name: Checkout Code
@@ -70,7 +70,6 @@ jobs:
         $appVersion = $Matches[1]
 
         # Export outputs for downstream jobs
-        echo "true_version=$releaseTag" >> $env:GITHUB_OUTPUT
         echo "app_version=$appVersion" >> $env:GITHUB_OUTPUT
         echo "is_release_tag=True" >> $env:GITHUB_OUTPUT
       shell: powershell
@@ -125,6 +124,12 @@ jobs:
             Write-Error "Inno Setup compilation failed with exit code $LASTEXITCODE."
             exit $LASTEXITCODE
         }
+
+        $installerPath = ".\bin\ErgonomicMouseSetup-v$appVersion.exe"
+        if (-not (Test-Path $installerPath)) {
+            Write-Error "Expected installer not found at $installerPath."
+            exit 1
+        }
       shell: powershell
 
     - name: Upload Build Output to Internal Workflow Storage
@@ -177,23 +182,23 @@ jobs:
     - name: Publish GitHub Release
       uses: ncipollo/release-action@339a81892b84b4eeb0f6e744e4574d79d0d9b8dd # v1.21.0
       with:
-        artifacts: './bin/ErgonomicMouseSetup.exe'
+        artifacts: './bin/ErgonomicMouseSetup-v${{ needs.build.outputs.app_version }}.exe'
         allowUpdates: true
         draft: false
         prerelease: false
-        tag: ${{ needs.build.outputs.true_version }}
-        name: Release ${{ needs.build.outputs.true_version }}
+        tag: v${{ needs.build.outputs.app_version }}
+        name: Release v${{ needs.build.outputs.app_version }}
         # Automatically generates release notes from merged PRs
         generateReleaseNotes: true
         body: |
-          Welcome to version ${{ needs.build.outputs.true_version }}! 🎉
+          Welcome to version v${{ needs.build.outputs.app_version }}! 🎉
           
           Built, packaged, and scanned with ClamAV and YARA malware scans prior to release.
           
           *(Build Context: `${{ github.event.workflow_run.head_sha || github.sha }}`)*
           
           ### 📦 Installation
-          1. Download `ErgonomicMouseSetup.exe` below.
+          1. Download `ErgonomicMouseSetup-v${{ needs.build.outputs.app_version }}.exe` below.
           2. Double-click to launch the installer.
           
           ### 🛡️ Note on Windows SmartScreen
