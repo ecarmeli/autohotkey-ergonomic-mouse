@@ -208,67 +208,36 @@ def sha256_file(path: Path) -> str:
 
 
 def get_pe_product_version(exe_path: Path) -> str:
-    """Read the Windows PE ProductVersion string via Win32 version.dll."""
+    """Read the numeric ProductVersion from a Windows PE file's VS_FIXEDFILEINFO."""
     version_dll = ctypes.WinDLL("version", use_last_error=True)
-
-    version_dll.GetFileVersionInfoSizeW.argtypes = [
-        wintypes.LPCWSTR,
-        ctypes.POINTER(wintypes.DWORD),
-    ]
+    version_dll.GetFileVersionInfoSizeW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(wintypes.DWORD)]
     version_dll.GetFileVersionInfoSizeW.restype = wintypes.DWORD
-
-    version_dll.GetFileVersionInfoW.argtypes = [
-        wintypes.LPCWSTR,
-        wintypes.DWORD,
-        wintypes.DWORD,
-        ctypes.c_void_p,
-    ]
+    version_dll.GetFileVersionInfoW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p]
     version_dll.GetFileVersionInfoW.restype = wintypes.BOOL
-
-    version_dll.VerQueryValueW.argtypes = [
-        ctypes.c_void_p,
-        wintypes.LPCWSTR,
-        ctypes.POINTER(ctypes.c_void_p),
-        ctypes.POINTER(wintypes.UINT),
-    ]
+    version_dll.VerQueryValueW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.UINT)]
     version_dll.VerQueryValueW.restype = wintypes.BOOL
 
-    path_str = str(exe_path)
+    path_str = str(exe_path.resolve())
     dummy = wintypes.DWORD(0)
     size = version_dll.GetFileVersionInfoSizeW(path_str, ctypes.byref(dummy))
     if size == 0:
         return ""
 
     buf = ctypes.create_string_buffer(size)
-    if not version_dll.GetFileVersionInfoW(path_str, 0, size, buf):
-        return ""
-
     val_ptr = ctypes.c_void_p()
     val_len = wintypes.UINT(0)
-
-    lang, codepage = 0x0409, 0x04B0  # Default: US English, Unicode
-    if (
-        version_dll.VerQueryValueW(
-            buf,
-            r"\VarFileInfo\Translation",
-            ctypes.byref(val_ptr),
-            ctypes.byref(val_len),
-        )
-        and val_len.value >= 4
+    if not (
+        version_dll.GetFileVersionInfoW(path_str, 0, size, buf)
+        and version_dll.VerQueryValueW(buf, "\\", ctypes.byref(val_ptr), ctypes.byref(val_len))
+        and val_len.value >= 24
     ):
-        lang, codepage = struct.unpack("<HH", ctypes.string_at(val_ptr.value, 4))
+        return ""
 
-    sub_block = f"\\StringFileInfo\\{lang:04x}{codepage:04x}\\ProductVersion"
-    if (
-        version_dll.VerQueryValueW(
-            buf, sub_block, ctypes.byref(val_ptr), ctypes.byref(val_len)
-        )
-        and val_len.value > 0
-    ):
-        return ctypes.wstring_at(val_ptr.value, val_len.value).rstrip("\x00")
+    sig, _, _, _, prod_ms, prod_ls = struct.unpack("<6I", ctypes.string_at(val_ptr.value, 24))
+    if sig != 0xFEEF04BD:
+        return ""
 
-    return ""
-
+    return f"{prod_ms >> 16}.{prod_ms & 0xFFFF}.{prod_ls >> 16}.{prod_ls & 0xFFFF}"
 
 def safe_extract_zip(archive_path: Path, destination: Path) -> None:
     """Extract a ZIP archive while guarding against Zip Slip path traversal."""
