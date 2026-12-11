@@ -188,7 +188,7 @@ jobs:
         body: |
           Welcome to version ${{ needs.build.outputs.true_version }}! 🎉
           
-          This release was automatically compiled, packaged, and subjected to a strict malware scan (ClamAV/YARA) via our CI/CD pipeline.
+          Built, packaged, and scanned with ClamAV and YARA malware scans prior to release.
           
           *(Build Context: `${{ github.event.workflow_run.head_sha || github.sha }}`)*
           
