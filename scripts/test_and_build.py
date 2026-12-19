@@ -523,6 +523,89 @@ def refresh_windows_process_path() -> None:
         os.environ["PATH"] = ";".join(segments)
 
 
+def notify_windows_environment_changed() -> None:
+    """Notify Windows applications that environment settings changed."""
+    if os.name != "nt":
+        return
+
+    HWND_BROADCAST = 0xFFFF
+    WM_SETTINGCHANGE = 0x001A
+    SMTO_ABORTIFHUNG = 0x0002
+
+    result = ctypes.c_size_t()
+
+    ctypes.windll.user32.SendMessageTimeoutW(
+        HWND_BROADCAST,
+        WM_SETTINGCHANGE,
+        0,
+        "Environment",
+        SMTO_ABORTIFHUNG,
+        5000,
+        ctypes.byref(result),
+    )
+
+
+def ensure_gh_system_path(gh_executable: str, console: Console) -> None:
+    """Ensure GitHub CLI is registered in the Windows Machine PATH."""
+    gh_dir = str(Path(gh_executable).resolve().parent)
+
+    registry_key = (
+        r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+    )
+
+    # Read first without requiring administrator privileges.
+    with winreg.OpenKey(
+        winreg.HKEY_LOCAL_MACHINE,
+        registry_key,
+        0,
+        winreg.KEY_READ,
+    ) as key:
+        machine_path, value_type = winreg.QueryValueEx(key, "Path")
+
+    existing = [
+        os.path.normcase(os.path.normpath(os.path.expandvars(p.strip())))
+        for p in machine_path.split(";")
+        if p.strip()
+    ]
+
+    normalized_gh_dir = os.path.normcase(os.path.normpath(gh_dir))
+
+    if normalized_gh_dir in existing:
+        console.ok("GitHub CLI already exists in system PATH.")
+        refresh_windows_process_path()
+        return
+
+    # Request write access only when an update is necessary.
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            registry_key,
+            0,
+            winreg.KEY_READ | winreg.KEY_SET_VALUE,
+        ) as key:
+            updated_path = machine_path.rstrip(";") + ";" + gh_dir
+
+            winreg.SetValueEx(
+                key,
+                "Path",
+                0,
+                value_type,
+                updated_path,
+            )
+
+        console.ok(f"Added GitHub CLI to system PATH: {gh_dir}")
+
+        notify_windows_environment_changed()
+
+    except PermissionError:
+        console.warn(
+            "GitHub CLI is installed, but adding it to the "
+            "Machine PATH requires administrator privileges."
+        )
+
+    refresh_windows_process_path()
+
+    
 def install_go_msi_and_sync_mod(
     repo_root: Path,
     release_info: tuple[str, str, str, str],
@@ -807,11 +890,15 @@ def preflight_checks(
 
             console.ok(f"GitHub CLI installed successfully: {gh_path}")
 
+            ensure_gh_system_path(gh_path, console)
+
             console.info(
-                "  NOTE: To use 'gh' directly in your existing PowerShell "
-                "session, restart the terminal or refresh its PATH. "
-                "This build script can already use the installed executable."
+                " NOTE: Restart PowerShell or VS Code to use gh globally "
+                "if the system PATH was updated."
             )
+
+        if gh_path:
+            ensure_gh_system_path(gh_path, console)
 
         # Verify GitHub CLI authentication.
         auth_check = run_cmd(
