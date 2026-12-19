@@ -37,7 +37,7 @@ Examples:
 Requirements:
     - Windows (Python 3.10+, standard library only)
     - Git
-    - GitHub CLI (gh), authenticated, when VERSION is omitted
+    - GitHub CLI (gh), authenticated, when VERSION is omitted (interactive install/login offered if missing)
     - Exact final-release Go version declared in go.mod (GOTOOLCHAIN=local)
     - Repository-managed staticcheck and govulncheck tools
     - Inno Setup 6 (ISCC.exe)
@@ -239,6 +239,7 @@ def get_pe_product_version(exe_path: Path) -> str:
 
     return f"{prod_ms >> 16}.{prod_ms & 0xFFFF}.{prod_ls >> 16}.{prod_ls & 0xFFFF}"
 
+
 def safe_extract_zip(archive_path: Path, destination: Path) -> None:
     """Extract a ZIP archive while guarding against Zip Slip path traversal."""
     dest_resolved = destination.resolve()
@@ -285,6 +286,35 @@ def find_iscc(explicit_path: Path | None) -> Path:
         f"{searched}\n"
         "Install Inno Setup 6 or pass --iscc-path."
     )
+
+
+def find_gh() -> str | None:
+    """Locate GitHub CLI (gh), refreshing PATH from the registry if needed."""
+    gh_path = shutil.which("gh")
+    if gh_path:
+        return gh_path
+
+    # Terminal session may have a stale PATH after gh was installed externally.
+    refresh_windows_process_path()
+    gh_path = shutil.which("gh")
+    if gh_path:
+        return gh_path
+
+    candidates: list[Path] = []
+    for env_var in ("ProgramFiles", "ProgramFiles(x86)"):
+        base = os.environ.get(env_var)
+        if base:
+            candidates.append(Path(base) / "GitHub CLI" / "gh.exe")
+
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    if local_app_data:
+        candidates.append(Path(local_app_data) / "Programs" / "GitHub CLI" / "gh.exe")
+
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+
+    return None
 
 
 def parse_pinned_autohotkey(repo_root: Path) -> tuple[str, str, str]:
@@ -455,11 +485,25 @@ def fetch_latest_stable_go_windows_msi() -> tuple[str, str, str, str] | None:
 
 
 def refresh_windows_process_path() -> None:
-    """Reload Machine and User PATH from the Windows registry into os.environ."""
+    """Merge Machine and User PATH from the Windows registry into os.environ."""
     if os.name != "nt":
         return
 
     segments: list[str] = []
+    seen: set[str] = set()
+
+    def _add_entries(raw_path: str) -> None:
+        expanded = os.path.expandvars(raw_path)
+        for entry in expanded.split(";"):
+            cleaned = entry.strip()
+            key_norm = cleaned.lower()
+            if cleaned and key_norm not in seen:
+                seen.add(key_norm)
+                segments.append(cleaned)
+
+    # Preserve existing session-only PATH entries and their precedence first.
+    _add_entries(os.environ.get("PATH", ""))
+
     locations = [
         (
             winreg.HKEY_LOCAL_MACHINE,
@@ -471,11 +515,7 @@ def refresh_windows_process_path() -> None:
         try:
             with winreg.OpenKey(hive, subkey) as key:
                 value, _ = winreg.QueryValueEx(key, "Path")
-                expanded = os.path.expandvars(str(value))
-                for entry in expanded.split(";"):
-                    cleaned = entry.strip()
-                    if cleaned and cleaned not in segments:
-                        segments.append(cleaned)
+                _add_entries(str(value))
         except OSError:
             continue
 
@@ -650,7 +690,7 @@ def preflight_checks(
     raw_version: str | None,
     explicit_iscc: Path | None,
     console: Console,
-) -> tuple[Path, str, Path, tuple[str, str, str]]:
+) -> tuple[Path, str, Path, tuple[str, str, str], str | None]:
     """Verify OS, repository layout, and all required toolchains before building."""
     console.step("Running pre-flight checks")
 
@@ -704,54 +744,180 @@ def preflight_checks(
             )
     console.info("  [OK] Go tools: staticcheck, govulncheck")
 
+
+
     # 6. GitHub CLI (required when version is omitted; informational otherwise)
-    gh_path = shutil.which("gh")
+    gh_path = find_gh()
+
     if raw_version is None:
         if not sys.stdin.isatty():
             raise BuildError(
                 "Version is required in a non-interactive session. "
                 "Pass --version, for example: --version 1.0.8."
             )
+
+        # Offer to install GitHub CLI if it is missing.
         if gh_path is None:
-            raise BuildError(
-                "Version was omitted and GitHub CLI (gh) was not found. "
-                "Install/authenticate gh, or pass --version explicitly."
+            console.warn("GitHub CLI (gh) was not found on PATH.")
+
+            answer = input(
+                "Would you like to install GitHub CLI using WinGet? [y/N] "
+            ).strip()
+
+            if answer.lower() not in {"y", "yes"}:
+                raise BuildError(
+                    "GitHub CLI installation declined. "
+                    "Install gh manually, or pass --version explicitly."
+                )
+
+            winget_path = shutil.which("winget")
+            if winget_path is None:
+                raise BuildError(
+                    "WinGet was not found on PATH. "
+                    "Install GitHub CLI manually or install WinGet first."
+                )
+
+            console.step("Installing GitHub CLI via WinGet")
+
+            install_proc = run_cmd(
+                [
+                    winget_path,
+                    "install",
+                    "--id",
+                    "GitHub.cli",
+                    "--source",
+                    "winget",
+                ],
+                check=False,
             )
-        auth_check = run_cmd(["gh", "auth", "status"], capture=True, check=False)
+
+            if install_proc.returncode != 0:
+                raise BuildError(
+                    "GitHub CLI installation failed with exit code "
+                    f"{install_proc.returncode}."
+                )
+
+            # Refresh PATH for this Python process.
+            gh_path = find_gh()
+            if gh_path is None:
+                raise BuildError(
+                    "GitHub CLI installation completed, but 'gh' was not "
+                    "found on PATH. Open a new terminal session and try again."
+                )
+
+            console.ok(f"GitHub CLI installed successfully: {gh_path}")
+
+            console.info(
+                "  NOTE: To use 'gh' directly in your existing PowerShell "
+                "session, restart the terminal or refresh its PATH. "
+                "This build script can already use the installed executable."
+            )
+
+        # Verify GitHub CLI authentication.
+        auth_check = run_cmd(
+            [gh_path, "auth", "status"],
+            capture=True,
+            check=False,
+        )
+
         if auth_check.returncode != 0:
-            raise BuildError(
-                "GitHub CLI (gh) is installed but not authenticated. "
-                "Run 'gh auth login' or pass --version explicitly."
-            )
-        gh_ver = run_cmd(["gh", "--version"], capture=True).stdout.splitlines()[0].strip()
+            console.warn("GitHub CLI is installed but not authenticated.")
+
+            answer = input(
+                "Would you like to authenticate with GitHub now? [Y/n] "
+            ).strip().lower()
+
+            if answer in {"", "y", "yes"}:
+                console.step("Starting GitHub CLI authentication")
+                login_proc = run_cmd([gh_path, "auth", "login"], check=False)
+                if login_proc.returncode != 0:
+                    raise BuildError(
+                        "GitHub authentication was cancelled or failed "
+                        f"(exit code {login_proc.returncode}). "
+                        "Run 'gh auth login' manually and try again."
+                    )
+
+                # Verify authentication again.
+                auth_check = run_cmd(
+                    [gh_path, "auth", "status"],
+                    capture=True,
+                    check=False,
+                )
+
+                if auth_check.returncode != 0:
+                    raise BuildError(
+                        "GitHub authentication was unsuccessful. "
+                        "Run 'gh auth login' manually and try again."
+                    )
+            else:
+                raise BuildError(
+                    "GitHub authentication skipped. "
+                    "Authenticate with 'gh auth login' or pass "
+                    "--version explicitly."
+                )
+
+        gh_ver = run_cmd(
+            [gh_path, "--version"],
+            capture=True,
+        ).stdout.splitlines()[0].strip()
+
         console.info(f"  [OK] {gh_ver} (authenticated)")
+
     else:
         if not SEMVER_RE.match(raw_version):
             raise BuildError(
-                f"Invalid version '{raw_version}'. Expected semantic version like 1.2.3 or v1.2.3."
+                f"Invalid version '{raw_version}'. Expected semantic version "
+                "like 1.2.3 or v1.2.3."
             )
+
         if gh_path:
-            gh_ver = run_cmd(["gh", "--version"], capture=True).stdout.splitlines()[0].strip()
-            console.info(f"  [OK] {gh_ver} (not needed; explicit version supplied)")
+            gh_ver = run_cmd(
+                [gh_path, "--version"],
+                capture=True,
+            ).stdout.splitlines()[0].strip()
+
+            console.info(
+                f"  [OK] {gh_ver} (not needed; explicit version supplied)"
+            )
         else:
-            console.info("  [OK] gh CLI not installed (not needed; explicit version supplied)")
+            console.info(
+                "  [OK] gh CLI not installed (not needed; explicit version supplied)"
+            )
+
 
     # 7. Inno Setup 6 compiler
     iscc_path = find_iscc(explicit_iscc)
     console.info(f"  [OK] Inno Setup compiler: {iscc_path}")
 
     console.ok("All pre-flight checks passed.")
-    return repo_root, required_go, iscc_path, ahk_pin
+    return repo_root, required_go, iscc_path, ahk_pin, gh_path
 
 
-def resolve_version(raw_version: str | None, console: Console) -> str:
+def resolve_version(
+    raw_version: str | None,
+    console: Console,
+    gh_path: str | None,
+) -> str:
     """Normalize an explicit version or detect/confirm the next patch via gh CLI."""
     if raw_version:
         return raw_version.lstrip("vV")
 
     console.step("Detecting latest published GitHub release")
+    if gh_path is None:
+        raise BuildError(
+            "GitHub CLI executable is unavailable for release detection."
+        )
+
     res = run_cmd(
-        ["gh", "release", "view", "--json", "tagName", "--jq", ".tagName"],
+        [
+            gh_path,
+            "release",
+            "view",
+            "--json",
+            "tagName",
+            "--jq",
+            ".tagName",
+        ],
         capture=True,
     )
     latest_tag = res.stdout.strip().splitlines()[-1].strip()
@@ -1084,13 +1250,13 @@ def main(argv: list[str] | None = None) -> int:
     total_start = time.perf_counter()
 
     try:
-        repo_root, required_go, iscc_path, ahk_pin = preflight_checks(
+        _, required_go, iscc_path, ahk_pin, gh_path = preflight_checks(
             raw_version=args.version,
             explicit_iscc=args.iscc_path,
             console=console,
         )
 
-        version = resolve_version(args.version, console)
+        version = resolve_version(args.version, console, gh_path)
 
         console.step("Checking repository state")
         run_cmd(["git", "diff", "--check"])
